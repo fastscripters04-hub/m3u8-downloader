@@ -1,0 +1,73 @@
+name: M3U8 Downloader
+
+on:
+  workflow_dispatch:
+    inputs:
+      task_id:
+        description: 'Task ID (bot auto-generated)'
+        required: true
+        type: string
+
+jobs:
+  m3u8:
+    name: M3U8 Archive Download & Upload
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg curl mkvtoolnix
+          pip install --break-system-packages requests upstash-redis
+          ffmpeg -version | head -n 1
+          curl --version | head -n 1
+
+      - name: Verify Redis
+        env:
+          UPSTASH_URL:   ${{ secrets.UPSTASH_REDIS_REST_URL }}
+          UPSTASH_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
+        run: |
+          python3 -c "
+          import os, requests
+          r = requests.get(os.environ['UPSTASH_URL'] + '/ping',
+                           headers={'Authorization': 'Bearer ' + os.environ['UPSTASH_TOKEN']})
+          print('Redis ping:', r.status_code, r.text)
+          assert r.status_code == 200
+          "
+
+      - name: Disk before
+        run: df -h /
+
+      - name: Run m3u8 downloader
+        env:
+          TASK_ID:         ${{ github.event.inputs.task_id }}
+          UPSTASH_URL:     ${{ secrets.UPSTASH_REDIS_REST_URL }}
+          UPSTASH_TOKEN:   ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
+          GOFILE_TOKEN_1:  ${{ secrets.GOFILE_TOKEN_1 }}
+          GOFILE_TOKEN_2:  ${{ secrets.GOFILE_TOKEN_2 }}
+          TMP_DIR:         /tmp/m3u8_downloader
+          CHUNK_SIZE_GB:   "3.86"
+          MAX_RETRY:       "5"
+          SEG_CONCURRENCY: "8"
+          WAVE_SIZE:       "32"
+          PYTHONUNBUFFERED: "1"
+        run: |
+          echo "🎬 Task: ${{ github.event.inputs.task_id }}"
+          python3 m3u8.py
+
+      - name: Disk after
+        if: always()
+        run: df -h /
+
+      - name: Cleanup
+        if: always()
+        run: rm -rf /tmp/m3u8_downloader
